@@ -80,8 +80,12 @@ class FIMS_Optimizer:
         self.geoConfig = self.simFIMS._geoConfiguration
         self._checkParameters()
         
-        # Create log file for optimizer
+        # Create log file for optimizer and save prior log file, if available.
         os.makedirs('log', exist_ok=True)
+        self._statePath = 'log/optimizerState.pt'
+        self._archivePriorRun()
+        self._priorPoints = []
+        self._priorFailed = []
         try:
             with open('log/logOptimizer.txt', 'w') as file:
                 file.write('## FIMS Optimization Log ##\n')
@@ -363,6 +367,7 @@ class FIMS_Optimizer:
         return resultIBN, resultIBNError
 
 #**********************************************************************#
+
     def setGeometry(self, geometry):
         """
         Sets the shape of the geometry.
@@ -380,6 +385,7 @@ class FIMS_Optimizer:
         return
 
 #**********************************************************************#
+
     def _snapToPrecision(self, geoValues):
         """
         Round geometry values to the nearest step size
@@ -389,6 +395,7 @@ class FIMS_Optimizer:
         return roundedValues
         
 #**********************************************************************#
+
     def _checkConstraintsMet(self, candidate, constraints):
         """Verifies if a snapped candidate still meets BoTorch linear constraints."""
         if constraints is None:
@@ -401,6 +408,258 @@ class FIMS_Optimizer:
         return True
 
 #**********************************************************************#
+
+    def _archivePriorRun(self):
+        """
+        Archives previous optimizer run's log and state files.
+        
+        Files are archived at ../Data/optimizerArchive
+        """
+        self._archiveDir = os.path.join('../', 'Data', 'optimizerArchive')
+        self._archivedFiles = {'log': None, 'state': None}
+
+        for key, path in [('log', 'log/logOptimizer.txt'), ('state', self._statePath)]:
+            if not os.path.exists(path):
+                continue
+
+            # A log with no iterations is overwritten.
+            if key == 'log':
+                with open(path, 'r') as file:
+                    if not any(line.startswith('Iteration ') for line in file):
+                        continue
+
+            # Stamp with the time the previous run last wrote the file
+            stamp = time.strftime('%Y%m%d_%H%M%S', time.localtime(os.path.getmtime(path)))
+            os.makedirs(self._archiveDir, exist_ok=True)
+            newPath = os.path.join(self._archiveDir, f'{stamp}_{os.path.basename(path)}')
+            count = 1
+            while os.path.exists(newPath):
+                newPath = os.path.join(self._archiveDir, f'{stamp}_{count}_{os.path.basename(path)}')
+                count += 1
+
+            os.replace(path, newPath)
+            self._archivedFiles[key] = newPath
+            print(f'Archived previous optimizer file: {newPath}')
+
+        return
+
+#**********************************************************************#
+
+    def _geoConfigDict(self):
+        """Configure geometry as strings for torch.load."""
+        out = {}
+        for field in ['unitCell', 'holeShape', 'padShape', 'scale']:
+            value = getattr(self.geoConfig, field, None)
+            out[field] = str(getattr(value, 'value', value))
+        
+        return out
+
+#**********************************************************************#
+
+    def _saveState(self, inputList, X, negIBN, IBNVar, failedPoints):
+        """
+        Saves optimizer data to a temporary file in case of interruption.
+        
+        Saved to log/optimizerState.pt.
+        """
+        numInput = len(inputList)
+        pointArray = np.asarray(X, dtype=float).reshape(-1, numInput)
+        state = {
+            'version': 2,
+            'inputList': list(inputList),
+            'points': pointArray.tolist(),
+            'IBN': (-np.asarray(negIBN, dtype=float).reshape(-1)).tolist(),
+            'IBNError': np.sqrt(np.asarray(IBNVar, dtype=float).reshape(-1)).tolist(),
+            'failedPoints': np.asarray(failedPoints, dtype=float).reshape(-1, numInput).tolist(),
+            'fixedGeometry': {key: float(val) for key, val in self.initialGeometry.items() if key not in inputList},
+            'geoConfig': self._geoConfigDict(),
+            'precision': float(self._precisionLimit),
+            'numSimulations': len(self._optimizerLog),
+            'saved': time.strftime('%Y-%m-%d %H:%M:%S'),
+        }
+        tmpPath = self._statePath + '.tmp'
+        torch.save(state, tmpPath)
+        os.replace(tmpPath, self._statePath)
+        
+        return
+
+#**********************************************************************#
+
+    def _readStateFile(self, path):
+        """Reads an optimizerState.pt file."""
+        
+        state = torch.load(path, weights_only=True)
+        points, failed = [], []
+
+        if state.get('version', 1) >= 2:
+            names = state['inputList']
+            for pnt, ibn, err in zip(state['points'], state['IBN'], state['IBNError']):
+                points.append((dict(zip(names, pnt)), ibn, err))
+            failed = [dict(zip(names, fPnt)) for fPnt in state['failedPoints']]
+
+            # Refuse data from a different fixed geometry or different shapes
+            for key, value in state.get('fixedGeometry', {}).items():
+                if key not in self.params and not math.isclose(value, float(self.initialGeometry.get(key, math.nan))):
+                    raise ValueError(
+                        f'{path}: prior run used {key} = {value}, current value is '
+                        f'{self.initialGeometry.get(key)}. Data is not comparable.'
+                    )
+            if state.get('geoConfig') and state['geoConfig'] != self._geoConfigDict():
+                raise ValueError(
+                    f'{path}: prior geometry config {state["geoConfig"]} differs from '
+                    f'current {self._geoConfigDict()}. Data is not comparable.'
+                )
+        else:
+            # Original format: tensors only, no parameter names saved.
+            names = list(self.params.keys())
+            print(f'Warning: {path} has no parameter names; assuming order {names}')
+            inValList = state['inValues'].tolist()
+            ibns = (-state['inResults']).reshape(-1).tolist()
+            errs = state['inResultsVar'].sqrt().reshape(-1).tolist()
+            for inputVal, ibn, err in zip(inValList, ibns, errs):
+                points.append((dict(zip(names, inputVal)), ibn, err))
+
+        return points, failed
+
+#**********************************************************************#
+
+    def _readLogFile(self, path):
+        """Reads a logOptimizer.txt file."""
+        points, failed = [], []
+        entry = None
+
+        def flush(entry):
+            if entry is None or 'IBN' not in entry or 'IBNError' not in entry:
+                return  # no entry or incomplete block
+            if entry['IBN'] is None or entry['IBNError'] is None:
+                failed.append(entry['params'])
+            else:
+                points.append((entry['params'], entry['IBN'], entry['IBNError']))
+
+        with open(path, 'r') as file:
+            for line in file:
+                text = line.strip()
+                if text.startswith('Iteration '):
+                    flush(entry)
+                    entry = {'params': {}}
+                elif text.startswith('##'):
+                    # Header or final block text
+                    flush(entry)
+                    entry = None
+                elif entry is not None and line.startswith('\t') and ':' in text:
+                    key, value = (part.strip() for part in text.split(':', 1))
+                    try:
+                        number = None if value == 'None' else float(value)
+                    except ValueError:
+                        continue
+                    if key in ('IBN', 'IBNError'):
+                        entry[key] = number
+                    elif number is not None:
+                        entry['params'][key] = number
+        flush(entry)
+
+        return points, failed
+
+#**********************************************************************#
+
+    def _findLatestState(self):
+        """Finds the state file of the most recent run."""
+        if self._archivedFiles['state'] is not None:
+            return self._archivedFiles['state']
+
+        if not os.path.isdir(self._archiveDir):
+            return None
+        stateFiles = [
+            os.path.join(self._archiveDir, name)
+            for name in os.listdir(self._archiveDir)
+            if name.endswith('optimizerState.pt')
+        ]
+        if not stateFiles:
+            return None
+        
+        return max(stateFiles, key=os.path.getmtime)
+
+#**********************************************************************#
+
+    def loadPriorData(self, path=None):
+        """
+        Loads results from a prior optimizer run.
+
+        Must be called before the optimizer. Can be called more than once
+        to combine multiple runs.
+        
+        Args: 
+            path (str): file path of prior data.
+        """
+        if path is None:
+            path = self._findLatestState()
+            if path is None:
+                print('Warning: no prior optimizer run found. Starting fresh.')
+                return
+
+        if not os.path.exists(path):
+            raise FileNotFoundError(f'Prior optimizer data not found: {path}')
+
+        if path.endswith('.pt'):
+            points, failed = self._readStateFile(path)
+        else:
+            points, failed = self._readLogFile(path)
+
+        self._priorPoints.extend(points)
+        self._priorFailed.extend(failed)
+        print(f'Loaded {len(points)} successful and {len(failed)} failed prior points from {path}')
+        
+        return
+
+#**********************************************************************#
+
+    def _priorAsArrays(self, inputList, minBounds, maxBounds, constraints):
+        """
+        Converts loaded data to arrays in inputList order. 
+        
+        Drops points that are missing a parameter, used a different value
+        for a fixed parameter (even if the parameter wasn't fixed in the 
+        prior run), violate the current constraints, or are duplicates.
+        """
+        def toArray(params):
+            if any(name not in params for name in inputList):
+                return None
+            for name, value in params.items():
+                if name not in inputList and name in self.initialGeometry:
+                    if not math.isclose(value, float(self.initialGeometry[name])):
+                        return None
+            values = self._snapToPrecision(np.array([float(params[n]) for n in inputList]))
+            if np.any(values < np.array(minBounds)) or np.any(values > np.array(maxBounds)):
+                return None
+            if not self._checkConstraintsMet(values, constraints):
+                return None
+            return values
+
+        good, IBNs, errs, failed = [], [], [], []
+        dropped = 0
+        for params, ibn, err in self._priorPoints:
+            paramArray = toArray(params)
+            if paramArray is None or not (math.isfinite(ibn) and math.isfinite(err)):
+                dropped += 1
+                continue
+            if any(np.allclose(paramArray, gParam) for gParam in good):
+                continue
+            good.append(paramArray)
+            IBNs.append(ibn)
+            errs.append(err)
+        for params in self._priorFailed:
+            paramArray = toArray(params)
+            if paramArray is not None and not any(np.allclose(paramArray, fParam) for fParam in failed):
+                failed.append(paramArray)
+
+        if dropped:
+            print(f'Warning: {dropped} prior points did not match the current setup and were not used.')
+        print(f'Using {len(good)} prior points ({len(failed)} prior failures also recorded).')
+        
+        return good, IBNs, errs, failed
+
+#**********************************************************************#
+
     def optimizeForIBN(self, initialGuess={}):
         """
         Runs an optimization routine to find the FIMS parameters that 
@@ -435,46 +694,61 @@ class FIMS_Optimizer:
 
         print('Beginning BoTorch optimization...')
 
+        # Get data from previous runs
+        priorGood, priorIBN, priorErr, failedPoints = self._priorAsArrays(
+            inputList, minBounds, maxBounds, inequalityConstraints
+        )
+        goodPoints = list(priorGood)
+        IBNList = [[-val] for val in priorIBN] #BoTorch tries to maximize, so invert
+        IBNVarList = [[err**2] for err in priorErr]
+
+        def isKnown(inp):
+            return (any(np.allclose(inp, gPnt) for gPnt in goodPoints)
+                    or any(np.allclose(inp, fPnt) for fPnt in failedPoints))
+
         # Initial Design
         numInit = max(5, len(inputList)*3)
+        numNew = max(0, numInit - len(goodPoints))
         initPoints = []
 
         # Validate and evaluate the initial guess
         guess = self._snapToPrecision(np.array([float(self.initialGeometry[n]) for n in inputList]))
         if (np.all(guess >= np.array(minBounds)) and np.all(guess <= np.array(maxBounds))
                 and self._checkConstraintsMet(guess, inequalityConstraints)):
-            initPoints.append(guess)
+            if numNew > 0 and not isKnown(guess):
+                initPoints.append(guess)
         else:
             print(f'Warning: initial guess {dict(zip(inputList, guess))} is infeasible. Skipping it.')
         
         # Get new points after initial guess
         attempts = 0
-        while len(initPoints) < numInit and attempts < 100000:
+        while len(initPoints) < numNew and attempts < 100000:
             attempts += 1
             raw = lower + (upper - lower) * torch.rand(len(inputList), dtype=dtype)
             cand = self._snapToPrecision(raw.numpy())
             if not self._checkConstraintsMet(cand, inequalityConstraints):
                 continue
-            if any(np.allclose(cand, p) for p in initPoints):
+            if any(np.allclose(cand, p) for p in initPoints) or isKnown(cand):
                 continue
             initPoints.append(cand)
 
-        #TODO - Can implement looking up previous state in 'log/optimizerState.pt' as initial
-        
-        failedPoints = []
-        goodPoints, IBNList, IBNVarList = [], [], []
+        # Save prior data to new state file
+        self._saveState(inputList, goodPoints, IBNList, IBNVarList, failedPoints)
+
         for point in initPoints:
             valueIBN, errorIBN = self._IBNObjective(point, inputList)
             if valueIBN is None:
                 failedPoints.append(point)
-                continue
-            goodPoints.append(point)
-            IBNList.append([-valueIBN]) #BoTorch tries to maximize, so invert
-            IBNVarList.append([errorIBN**2])
+            else:
+                goodPoints.append(point)
+                IBNList.append([-valueIBN]) #BoTorch tries to maximize, so invert
+                IBNVarList.append([errorIBN**2])
+            self._saveState(inputList, goodPoints, IBNList, IBNVarList, failedPoints)
 
         if len(goodPoints) < 2:
             raise RuntimeError(
-                f'Only {len(goodPoints)} of {len(initPoints)} initial simulations succeeded; '
+                f'Only {len(goodPoints)} successful points ({len(priorGood)} prior, '
+                f'{len(initPoints)} new simulations attempted); '
                 'cannot fit a GP. Check log/logOptimizer.txt and the simulation output.'
             )
 
@@ -539,10 +813,11 @@ class FIMS_Optimizer:
                 #Get new IBN values
                 newIBN, newIBNErr = self._IBNObjective(validCandidate, inputList)
 
-                # Only append to dataset if the simulation actually succeeded
+                # Save run data
                 if newIBN is None or newIBNErr is None:
                     print(f"Skipping failed candidate: {validCandidate}")
                     failedPoints.append(validCandidate)
+                    self._saveState(inputList, inValues, inResults, inResultsVar, failedPoints)
                     continue
 
                 # Append grid tensor back into dataset
@@ -551,12 +826,7 @@ class FIMS_Optimizer:
                 inResults = torch.cat([inResults, torch.tensor([[-newIBN]], dtype=dtype)], dim=0) #BoTorch tries to maximize, so invert
                 inResultsVar = torch.cat([inResultsVar, torch.tensor([[newIBNErr**2]], dtype=dtype)], dim=0)
 
-                torch.save({
-                    'inValues': inValues,
-                    'inResults': inResults,
-                    'inResultsVar': inResultsVar,
-                    'iteration': inIter
-                }, 'log/optimizerState.pt')
+                self._saveState(inputList, inValues, inResults, inResultsVar, failedPoints)
 
             finalStatus = True
 
