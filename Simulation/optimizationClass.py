@@ -13,7 +13,7 @@ import traceback
 import warnings
 warnings.filterwarnings(
     'ignore',
-    message=r"'torch\.jit\.script' is deprecated",
+    message=r"`torch\.jit\.script` is deprecated"
     category=FutureWarning,
 )
 import torch
@@ -614,7 +614,7 @@ class FIMS_Optimizer:
 
         self._priorPoints.extend(points)
         self._priorFailed.extend(failed)
-        print(f'\tLoaded {len(points)} successful and {len(failed)} failed prior points from {path}')
+        print(f'Loaded {len(points)} successful and {len(failed)} failed prior points from {path}')
         
         return
 
@@ -661,7 +661,6 @@ class FIMS_Optimizer:
 
         if dropped:
             print(f'Warning: {dropped} prior points did not match the current setup and were not used.')
-        print(f'\tUsing {len(good)} prior points ({len(failed)} prior failures also recorded).')
         
         return good, IBNs, errs, failed
 
@@ -699,7 +698,7 @@ class FIMS_Optimizer:
         boundsTensor = torch.stack([lower, upper])
         inequalityConstraints = self._getBoTorchConstraints(inputList)
 
-        print(f'{"*"*20} Beginning BoTorch optimization {"*"*20}')
+        print(f'\n{"*"*20} Beginning BoTorch optimization {"*"*20}'\n)
 
         # Get data from previous runs
         priorGood, priorIBN, priorErr, failedPoints = self._priorAsArrays(
