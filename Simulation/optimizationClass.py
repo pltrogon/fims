@@ -8,9 +8,15 @@ import sys
 import time
 import numpy as np
 import math
-import torch
 import copy
 import traceback
+import warnings
+warnings.filterwarnings(
+    'ignore',
+    message=r"'torch\.jit\.script' is deprecated",
+    category=FutureWarning,
+)
+import torch
 
 from botorch.models import SingleTaskGP
 from botorch.models.transforms.input import Normalize
@@ -334,7 +340,7 @@ class FIMS_Optimizer:
             if not (math.isfinite(resultIBN) and math.isfinite(resultIBNError)):
                 raise ValueError(f'non-finite result {resultIBN} +/- {resultIBNError}')
         except Exception as e:
-            print(f'Simulation failed for params {paramDict}: {e}')
+            print(f'\tSimulation failed for params {paramDict}: {e}')
             resultIBN, resultIBNError = None, None
         
         # Get time stamps
@@ -363,6 +369,7 @@ class FIMS_Optimizer:
             print(f'\tIteration {len(self._optimizerLog)}: simulation FAILED\n')
         else:
             print(f'\tIteration {len(self._optimizerLog)}: IBN = {resultIBN:.6f} +/- {resultIBNError:.6f}\n')
+        print(f'\n{"*"*72}\n')
         
         return resultIBN, resultIBNError
 
@@ -439,7 +446,7 @@ class FIMS_Optimizer:
 
             os.replace(path, newPath)
             self._archivedFiles[key] = newPath
-            print(f'Archived previous optimizer file: {newPath}')
+            print(f'\tArchived previous optimizer file: {newPath}')
 
         return
 
@@ -607,7 +614,7 @@ class FIMS_Optimizer:
 
         self._priorPoints.extend(points)
         self._priorFailed.extend(failed)
-        print(f'Loaded {len(points)} successful and {len(failed)} failed prior points from {path}')
+        print(f'\tLoaded {len(points)} successful and {len(failed)} failed prior points from {path}')
         
         return
 
@@ -654,7 +661,7 @@ class FIMS_Optimizer:
 
         if dropped:
             print(f'Warning: {dropped} prior points did not match the current setup and were not used.')
-        print(f'Using {len(good)} prior points ({len(failed)} prior failures also recorded).')
+        print(f'\tUsing {len(good)} prior points ({len(failed)} prior failures also recorded).')
         
         return good, IBNs, errs, failed
 
@@ -692,7 +699,7 @@ class FIMS_Optimizer:
         boundsTensor = torch.stack([lower, upper])
         inequalityConstraints = self._getBoTorchConstraints(inputList)
 
-        print('Beginning BoTorch optimization...')
+        print(f'{"*"*20} Beginning BoTorch optimization {"*"*20}')
 
         # Get data from previous runs
         priorGood, priorIBN, priorErr, failedPoints = self._priorAsArrays(
@@ -815,7 +822,7 @@ class FIMS_Optimizer:
 
                 # Save run data
                 if newIBN is None or newIBNErr is None:
-                    print(f"Skipping failed candidate: {validCandidate}")
+                    print(f"\tSkipping failed candidate: {validCandidate}")
                     failedPoints.append(validCandidate)
                     self._saveState(inputList, inValues, inResults, inResultsVar, failedPoints)
                     continue
@@ -831,7 +838,7 @@ class FIMS_Optimizer:
             finalStatus = True
 
         except Exception as e:
-            print(f'BoTorch optimization failed: {e}')
+            print(f'\tBoTorch optimization failed: {e}')
             traceback.print_exc()
             finalStatus = False
         
@@ -842,7 +849,7 @@ class FIMS_Optimizer:
         finalIBNErr = math.sqrt(inResultsVar[bestIDx].item())
         
         
-        print('\n*************** Optimization Complete ***************')
+        print(f'\n{"*"*25} Optimization Complete {"*"*24}')
         fullFinalParams = self.initialGeometry.copy()
         fullFinalParams.update(finalParams)
         self.simFIMS.setParameters(fullFinalParams)

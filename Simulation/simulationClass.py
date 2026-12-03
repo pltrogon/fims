@@ -1245,7 +1245,9 @@ class FIMS_Simulation:
         """
         # Get the run number for this simulation
         runNo = self._param['runNumber']
-        print(f'Running simulation - Run number: {runNo}')
+        print("*"*72)
+        print(f'\tRunning simulation - Run number: {runNo}')
+        print("*"*72)
         
         # Set the initial field conditions
         initField = 75.
