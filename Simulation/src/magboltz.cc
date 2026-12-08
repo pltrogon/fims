@@ -121,10 +121,10 @@ int main(int argc, char* argv[]) {
   */
 
   double bulkFlux, bulkDriftVelocity;
-  double townsend, attatchment;
+  double townsend = 0.0, attatchment = 0.0;
   double ionizationRate, attachmentRate, lorentzAngle;
   double bulkFluxErr, bulkDriftVelocityErr;
-  double townsendErr, attatchmentErr;
+  double townsendErr = 0.0, attatchmentErr = 0.0;
   double ionizationRateErr, attachmentRateErr, lorentzAngleErr;
   double effectiveTownsend;
   std::array<double, 6> diffusionTensor;
@@ -191,6 +191,10 @@ int main(int argc, char* argv[]) {
   dataFile << "//\tTransverse diffusion (um/cm**0.5):\n";
   dataFile << diffusionT*1e4 << std::endl;
   dataFile << diffusionTErr << std::endl;
+
+  dataFile << "//\tTownsend coefficient (1/cm):\n";
+  dataFile << townsend << std::endl;
+  dataFile << townsendErr << std::endl;
 
   dataFile.close();
 

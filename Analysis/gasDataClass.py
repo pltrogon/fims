@@ -530,6 +530,8 @@ class magboltzSimulation:
                             - 'diffusionLongitudinalErr'
                             - 'diffusionTransverse'
                             - 'diffusionTransverseErr'
+                            - 'townsendCoefficient'
+                            - 'townsendCoefficientErr'
         """
         
         gasFilenames = f'magboltz.{self.gasID}*.dat'
@@ -561,6 +563,8 @@ class magboltzSimulation:
                 inData['diffusionLongitudinalErr'] = float(lines[11])
                 inData['diffusionTransverse'] = float(lines[13])
                 inData['diffusionTransverseErr'] = float(lines[14])
+                inData['townsendCoefficient'] = float(lines[16])
+                inData['townsendCoefficientErr'] = float(lines[17])
 
                 dataMagboltz.append(inData)
                 
@@ -631,7 +635,7 @@ class magboltzSimulation:
         if fig is None and axes is None:
             newPlot = True
             fig, axes = plt.subplots(1, 2, figsize=(16, 8))
-            fig.suptitle(f'MagBoltz Calculations')
+            #fig.suptitle(f'MagBoltz Calculations')
         else:
             newPlot = False
 
@@ -643,11 +647,11 @@ class magboltzSimulation:
 
         ##### Drift Velocity #####
         velocity.plot(
-            self.magboltzData['eField'], self.magboltzData['driftVelocity'],
+            self.magboltzData['eField']*1e3, self.magboltzData['driftVelocity'],
             c=self.plotParam['c'], label=self.plotParam['gasName']
         )
         velocity.fill_between(
-            self.magboltzData['eField'], 
+            self.magboltzData['eField']*1e3, 
             self.magboltzData['driftVelocity']*(1-self.magboltzData['driftVelocityErr']/100),
             self.magboltzData['driftVelocity']*(1+self.magboltzData['driftVelocityErr']/100),
             facecolor=self.plotParam['c'], alpha=.25
@@ -655,11 +659,11 @@ class magboltzSimulation:
 
         ##### Transverse #####
         diffusion.plot(
-            self.magboltzData['eField'], self.magboltzData['diffusionTransverse'],
+            self.magboltzData['eField']*1e3, self.magboltzData['diffusionTransverse'],
             ls='-', c=self.plotParam['c'], label=self.plotParam['gasName']+' - Transverse'
         )
         diffusion.fill_between(
-            self.magboltzData['eField'], 
+            self.magboltzData['eField']*1e3, 
             self.magboltzData['diffusionTransverse']*(1-self.magboltzData['diffusionTransverseErr']/100),
             self.magboltzData['diffusionTransverse']*(1+self.magboltzData['diffusionTransverseErr']/100),
             facecolor=self.plotParam['c'], alpha=.25,
@@ -667,25 +671,26 @@ class magboltzSimulation:
 
         ##### Longitudinal #####
         diffusion.plot(
-            self.magboltzData['eField'], self.magboltzData['diffusionLongitudinal'],
+            self.magboltzData['eField']*1e3, self.magboltzData['diffusionLongitudinal'],
             ls='--', c=self.plotParam['c'], label=self.plotParam['gasName']+' - Longitudinal'
         )
         diffusion.fill_between(
-            self.magboltzData['eField'], 
+            self.magboltzData['eField']*1e3, 
             self.magboltzData['diffusionLongitudinal']*(1-self.magboltzData['diffusionLongitudinalErr']/100),
             self.magboltzData['diffusionLongitudinal']*(1+self.magboltzData['diffusionLongitudinalErr']/100),
             facecolor=self.plotParam['c'], alpha=.25
         )
-
+        '''
         ## Drift field ##
         velocity.axvline(
-            x=self.optimalDriftField, 
+            x=self.optimalDriftField*1e3, 
             c=self.plotParam['c'], ls=':', label=f'Optimal Drift Field = {self.optimalDriftField:.2f} kV/cm'
         )
         diffusion.axvline(
-            x=self.optimalDriftField, 
+            x=self.optimalDriftField*1e3, 
             c=self.plotParam['c'], ls=':'
         )
+        '''
 
 
         if newPlot:
@@ -694,15 +699,15 @@ class magboltzSimulation:
                 #    x=50, 
                 #    c='m', ls='--', label='Minimum field for T2K gain of 10'
                 #)
-                inax.set_xlabel('Electric Field Strength (kV/cm)')
+                inax.set_xlabel('Electric Field Strength ( V / cm )')
                 inax.set_xscale('log')
-                inax.grid()
+                inax.grid(alpha=.5)
 
-            velocity.set_title('Drift Velocity')
-            velocity.set_ylabel('Drift Velocity (um/ns)')
+            #velocity.set_title('Drift Velocity')
+            velocity.set_ylabel(r'Drift Velocity ( $\mu$m / ns )')
             
-            diffusion.set_title('Diffusion Coefficients')
-            diffusion.set_ylabel('Diffusion (um/sqrt(cm))')
+            #diffusion.set_title('Diffusion Coefficients')
+            diffusion.set_ylabel(r'Diffusion ( $\mu$m / $\sqrt{\text{cm}}$ )')
 
         #Update legends
         for inax in axes:

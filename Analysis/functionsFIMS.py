@@ -964,6 +964,7 @@ def plotEfficiencyContours(allData=None, breakDownData=None, xData='', isGain=Fa
     for cfg in configs:
         zRaw = np.array(allData[cfg['key']])
         ziKey = griddata((x, y), zRaw, (xiMesh, yiMesh), method='linear', fill_value=1.0)
+        plt.plot([], [], c=cfg['c'], lw=2.5, label=cfg['label'])
         for inLevel, inLine in zip(lineLevels, lineStyles):
             z = allData[cfg['key']]
             contourLine = plt.contour(
@@ -973,14 +974,16 @@ def plotEfficiencyContours(allData=None, breakDownData=None, xData='', isGain=Fa
                 linestyles=inLine,
                 linewidths=2.5
             )
-            plt.clabel(contourLine, inline=True, fontsize=fontsize, fmt=f"{inLevel*100:.0f} %%")
-            plt.plot([], [], c=cfg['c'], ls=inLine, lw=2.5, label=cfg['label']+ f' = {inLevel*100:.0f}%')
+            plt.clabel(contourLine, inline=True, fontsize=fontsize, fmt=f'{inLevel:.2f}')
+            #plt.plot([], [], c=cfg['c'], ls=inLine, lw=2.5, label=cfg['label']+ f' = {inLevel*100:.0f}%')
 
     if showGain:
         gain = allData['meanGain']
         gainKey = griddata((x, y), gain, (xiMesh, yiMesh), method='linear')
-        gainLevels = [100, 1000]
-        gainStyles = ['-', '--']
+        gainLevels = np.array([100, 250, 500, 1000])
+        gainStyles = ['-', '--', '-.', ':']
+
+        plt.plot([], [], c='c', lw=2.5, label=f'GTR')
         for inLevel, inLine in zip(gainLevels, gainStyles):
 
             gainLine = plt.contour(
@@ -990,19 +993,21 @@ def plotEfficiencyContours(allData=None, breakDownData=None, xData='', isGain=Fa
                 linestyles=inLine,
                 linewidths=2.5
             )
-            plt.clabel(gainLine, inline=True, fontsize=fontsize, fmt=f'{inLevel:.0e}')
-            plt.plot([], [], c='c', ls=inLine, lw=2.5, label=r'$\overline{n}$'+f' = {inLevel}')
+            plt.clabel(gainLine, inline=True, fontsize=fontsize, fmt=f'{inLevel/10:.0f}')
+            
 
 
     # Plot breakdown region
     plt.fill_between(
         xBreakdown, 
-        yBreakdown, max(y.max(), yBreakdown.max()+5)*np.ones(len(yBreakdown)),
+        yBreakdown, max(y.max(), yBreakdown.max()+10)*np.ones(len(yBreakdown)),
         color='r', alpha=0.4, hatch='//')
     plt.plot(
         xBreakdown, yBreakdown, 
-        c='r', label=f'Breakdown Region', ls='-', lw=2.5
+        c='r', label=f'Breakdown', ls='-', lw=2.5
     )
+
+
     if vLine>0:
         plt.axvline(
             vLine,
@@ -1142,7 +1147,7 @@ def plotAllEfficiencyScan(data, isGain=False):
             label=cfg['label']
         )
 
-    xLabel = r'Gas Gain: $\overline{n}$' if isGain else r'Field Ratio: $E_{\text{Amp}}~/~E_{\text{Drift}}$'
+    xLabel = r'Gas Gain: $\overline{n}$' if isGain else r'Field Ratio: $E_{\text{a}}~/~E_{\text{d}}$'
     ax.set_xlabel(xLabel, fontsize=14)
     ax.set_ylabel(r'Efficiency: $\epsilon$', fontsize=14)
 
@@ -1203,7 +1208,7 @@ def plotEfficiencies(dataFull=None, dataScan=None, vsGain=False):
     if vsGain:
         ax.axvline(10, ls='--', c='m', label='Threshold')
 
-    xLabel = r'Gas Gain: $\overline{n}$' if vsGain else r'Field Ratio: $E_{\text{Amp}}~/~E_{\text{Drift}}$'
+    xLabel = r'Gas Gain: $\overline{n}$' if vsGain else r'Field Ratio: $E_{\text{a}}~/~E_{\text{d}}$'
     ax.set_xlabel(xLabel, fontsize=14)
     ax.set_ylabel(r'Efficiency: $\epsilon$', fontsize=14)
     ax.set_xscale('log' if vsGain else 'linear')
